@@ -1,0 +1,10 @@
+/.history/
+/.build/
+/old/
+/conv
+/manga
+/video_extractor
+/micro
+/yt-dlp
+.DS_Store
+__pycache__/
