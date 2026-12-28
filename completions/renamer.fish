@@ -1,0 +1,12 @@
+complete -c renamer -f
+complete -c renamer -l dir -s d -r -a '(__fish_complete_directories)' -d 'Рабочая папка'
+complete -c renamer -l title -x -d 'Название сериала или манги'
+complete -c renamer -l season -x -d 'Сезон для серий без номера сезона'
+complete -c renamer -l mode -x -a 'episode chapter volume' -d 'Серии, главы или тома'
+complete -c renamer -l template -x -d 'Шаблон имени без расширения'
+complete -c renamer -l dry-run -d 'Проверить план без записи'
+complete -c renamer -l undo -d 'Отменить последнее переименование'
+complete -c renamer -l full -d 'Показать пропущенные файлы'
+complete -c renamer -l quiet -d 'Выводить только ошибки'
+complete -c renamer -l version -d 'Версия и дата сборки'
+complete -c renamer -l help -s h -d 'Показать справку'

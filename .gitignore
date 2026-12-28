@@ -11,3 +11,4 @@ __pycache__/
 /src/.test.*/
 /conv
 /video_extractor
+/renamer

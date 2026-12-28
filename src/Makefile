@@ -1,4 +1,4 @@
-PROGRAMS := subs manga shot
+PROGRAMS := subs manga shot renamer
 VERSION ?= 1.0.0
 DATE := $(shell date +%Y-%m-%d)
 LDFLAGS := -s -w -X tools.local/src/internal/cli.Version=$(VERSION) -X tools.local/src/internal/cli.BuildDate=$(DATE)
