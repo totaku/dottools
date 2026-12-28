@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"tools.local/src/internal/cli"
 )
@@ -219,10 +221,14 @@ func run() error {
 		return err
 	}
 	var files []string
+	hasComics := false
 	destinations := map[string]string{}
 	used := map[string]bool{}
 	for _, e := range entries {
 		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if e.Type().IsRegular() && (ext == ".cbz" || ext == ".cbr") {
+			hasComics = true
+		}
 		if !e.Type().IsRegular() || (ext != ".mp4" && ext != ".mkv") {
 			continue
 		}
@@ -248,11 +254,29 @@ func run() error {
 	if err := validateOptions(); err != nil {
 		return err
 	}
+	if len(files) == 0 {
+		if !*cli.Quiet {
+			fmt.Printf("В папке «%s» нет видео MKV или MP4.\n", cwd)
+			fmt.Println("Укажите папку с видео через --dir. Вложенные папки не проверяются.")
+			if hasComics {
+				fmt.Println("Здесь есть архивы комиксов. Для проверки сборки манги выполните manga --dry-run.")
+			}
+		}
+		return nil
+	}
 	var subs []os.DirEntry
 	if adding() {
 		subs, err = os.ReadDir(*subsDir)
-		if err != nil {
-			return err
+		switch {
+		case os.IsNotExist(err):
+			video := filepath.Base(files[0])
+			return fmt.Errorf("— не найдена папка субтитров «%s».\nСоздайте её и добавьте субтитры для «%s», например «%s.srt».\nЕсли субтитры уже в другой папке, укажите её через --subs-dir", *subsDir, video, stem(video))
+		case errors.Is(err, syscall.ENOTDIR):
+			return fmt.Errorf("— «%s» не является папкой. Укажите папку с субтитрами через --subs-dir", *subsDir)
+		case os.IsPermission(err):
+			return fmt.Errorf("— нет доступа к папке субтитров «%s». Проверьте права на чтение", *subsDir)
+		case err != nil:
+			return fmt.Errorf("при чтении папки субтитров «%s»: %w", *subsDir, err)
 		}
 	}
 	return cli.Batch(files, func(video string, _ int) cli.Result {

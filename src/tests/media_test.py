@@ -21,6 +21,20 @@ def identify(path):
 
 
 def subs_tests():
+    folder = Path("Fool night")
+    folder.mkdir()
+    (folder / "01.cbz").touch()
+    out = run("subs", "--dir", str(folder))
+    assert "нет видео MKV или MP4" in out and "manga --dry-run" in out
+    assert not run("subs", "-d", str(folder), "--quiet")
+    (folder / "01.mkv").touch()
+    for name, expected in [("subs", "01.srt"), ("01.mkv", "не является папкой")]:
+        result = subprocess.run(["subs", "-d", str(folder), "--subs-dir", name],
+                                text=True, capture_output=True, timeout=10)
+        assert result.returncode == 1 and expected in result.stderr, result
+        assert "--subs-dir" in result.stderr and "no such file" not in result.stderr
+    assert not (folder / "subs").exists()
+
     Path("subs").mkdir()
     video = Path("1.mp4")
     original = video.read_bytes()
