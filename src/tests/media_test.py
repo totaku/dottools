@@ -69,9 +69,54 @@ def subs_tests():
     assert mkv.read_bytes() == before
     run("subs")
     info = identify(mkv)
-    assert [t["properties"]["default_track"] for t in info["tracks"][1:]] == [False, True]
+    assert [t["properties"]["default_track"] for t in info["tracks"][1:]] == [True, False]
     assert info["attachments"][0]["file_name"] == "note.txt"
     assert not list(Path(".").glob(".subs-*"))
+
+
+def default_first_test():
+    folder = Path("ready")
+    folder.mkdir()
+    video = folder / "01.mkv"
+    sub = Path("translation.srt")
+    sub.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n\n")
+    font = "/System/Library/Fonts/Supplemental/Arial.ttf"
+    run("mkvmerge", "-q", "-o", str(video), "1.mp4",
+        "--language", "0:eng", "--default-track-flag", "0:no", "--forced-display-flag", "0:yes", str(sub),
+        "--language", "0:rus", "--default-track-flag", "0:no", str(sub),
+        "--language", "0:rus", "--default-track-flag", "0:yes", str(sub),
+        "--attachment-mime-type", "font/ttf", "--attach-file", font)
+    (folder / "01.mp4").write_bytes(b"ignore")
+    args = ("subs", "-d", str(folder), "--default-first")
+    assert "--default-first" in run("subs", "--help")
+    original = video.read_bytes()
+    before = identify(video)
+    for extra in [("--remove-subs", "all"), ("--audio-lang", "jpn"), ("--default-track=false",), ("--multi",)]:
+        run(*args, *extra, fails=True)
+    assert "3 → 1" in run(*args, "--dry-run")
+    assert video.read_bytes() == original and not (folder / "conv").exists()
+    run(*args, "--keep")
+    assert video.read_bytes() == original
+    run(*args)
+    for path in [video, folder / "conv/01.mkv"]:
+        after = identify(path)
+        tracks = [t["properties"] for t in after["tracks"][1:]]
+        assert [t["uid"] for t in tracks] == [before["tracks"][i]["properties"]["uid"] for i in (3, 1, 2)]
+        assert [t["default_track"] for t in tracks] == [True, False, False]
+        assert [t["forced_track"] for t in tracks] == [False, True, False]
+        assert after["attachments"] == before["attachments"]
+    saved = video.read_bytes()
+    run(*args)
+    assert video.read_bytes() == saved
+    run("mkvpropedit", str(video), "--edit", "track:s1", "--set", "flag-default=0")
+    saved = video.read_bytes()
+    run(*args)
+    assert video.read_bytes() == saved
+    run("mkvpropedit", str(video), "--edit", "track:s2", "--set", "flag-default=1",
+        "--edit", "track:s3", "--set", "flag-default=1")
+    saved = video.read_bytes()
+    run(*args, fails=True)
+    assert video.read_bytes() == saved
 
 
 def subtitle_defaults_test():
@@ -85,9 +130,9 @@ def subtitle_defaults_test():
         return [t["properties"]["default_track"] for t in identify(path)["tracks"]
                 if t["type"] == "subtitles"]
 
-    assert flags("multi.mkv") == [False, True, True]
+    assert flags("multi.mkv") == [True, False, True]
     run("subs", "--keep")
-    assert flags("conv/multi.mkv") == [False, False, False, True]
+    assert flags("conv/multi.mkv") == [True, False, False, False]
 
     # Имитируем конфликт после сборки, не меняя поведение mkvmerge -J.
     original = Path("multi.mkv").read_bytes()
@@ -98,7 +143,7 @@ def subtitle_defaults_test():
 set -e
 "{real_merge}" "$@"
 if [ "$1" = "--output" ]; then
-    "{real_edit}" "$2" --edit track:s2 --set flag-default=1 --edit track:s4 --set flag-default=0
+    "{real_edit}" "$2" --edit track:s2 --set flag-default=1 --edit track:s1 --set flag-default=0
 fi
 """)
     wrapper.chmod(0o755)
@@ -109,7 +154,7 @@ fi
         assert Path("multi.mkv").read_bytes() == original
         noop.unlink()
         run("subs")
-        assert flags("multi.mkv") == [False, False, False, True]
+        assert flags("multi.mkv") == [True, False, False, False]
     finally:
         wrapper.unlink()
         noop.unlink(missing_ok=True)
@@ -233,6 +278,7 @@ with tempfile.TemporaryDirectory() as tmp:
         run(program, "ignored.mkv", fails=True)
     run("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
         "testsrc2=size=160x120:rate=10:duration=4", "-c:v", "mpeg4", "-g", "30", "1.mp4")
+    default_first_test()
     advanced_tests()
     video_tests()
     subs_tests()

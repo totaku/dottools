@@ -23,7 +23,7 @@ var (
 	maxAttempts  = flag.Int("attempts", 10, "`N` Максимальное количество попыток найти файл")
 	subsLang     = flag.String("lang", "rus", "`КОД` Язык субтитров (например: rus, eng)")
 	trackName    = flag.String("track-name", "Russian", "`ИМЯ` Название дорожки субтитров")
-	defaultTrack = flag.Bool("default-track", true, "Назначить новые субтитры основными")
+	defaultTrack = flag.Bool("default-track", true, "Сделать новые субтитры основными и первыми в списке")
 	fontsDir     = flag.String("fonts-dir", "fonts", "`ПАПКА` Директория со шрифтами")
 	subsDir      = flag.String("subs-dir", "subs", "`ПАПКА` Директория с субтитрами")
 	keepOriginal = flag.Bool("keep", false, "Сохранять MKV в отдельную папку. MP4 всегда остаются на месте")
@@ -50,6 +50,7 @@ type mkvmergeTrack struct {
 	ID         int    `json:"id"`
 	Type       string `json:"type"`
 	Properties struct {
+		UID      uint64 `json:"uid"`
 		Language string `json:"language"`
 		Codec    string `json:"codec_id"`
 		Default  *bool  `json:"default_track"`
@@ -220,7 +221,7 @@ func merge(video, dest string, plan *mergePlan, job *cli.Job) (int64, error) {
 }
 
 func run() error {
-	if err := cli.Parse("mkvmerge", "  subs --test\n  subs --keep --dry-run\n  subs --keep --multi --audio-lang jpn"); err != nil {
+	if err := cli.Parse("mkvmerge", "  subs --test\n  subs --keep --dry-run\n  subs --keep --multi --audio-lang jpn\n  subs --default-first --dry-run"); err != nil {
 		return err
 	}
 	if *maxAttempts < 1 || *waitTime < 0 {
@@ -269,6 +270,9 @@ func run() error {
 		if !e.Type().IsRegular() || (ext != ".mp4" && ext != ".mkv") {
 			continue
 		}
+		if *defaultFirst && ext != ".mkv" {
+			continue
+		}
 		video := filepath.Join(cwd, e.Name())
 		dest := video
 		if *keepOriginal || *testMode || ext == ".mp4" {
@@ -293,7 +297,11 @@ func run() error {
 	}
 	if len(files) == 0 {
 		if !*cli.Quiet {
-			fmt.Printf("В папке «%s» нет видео MKV или MP4.\n", cwd)
+			if *defaultFirst {
+				fmt.Printf("В папке «%s» нет видео MKV.\n", cwd)
+			} else {
+				fmt.Printf("В папке «%s» нет видео MKV или MP4.\n", cwd)
+			}
 			fmt.Println("Укажите папку с видео через --dir. Вложенные папки не проверяются.")
 			if hasComics {
 				fmt.Println("Здесь есть архивы комиксов. Для проверки сборки манги выполните manga --dry-run.")
@@ -352,6 +360,9 @@ func run() error {
 		}
 		if *remove != "" {
 			ui.Field("Удалить", *remove)
+		}
+		if *defaultFirst {
+			ui.Field("Режим", "основные субтитры первыми")
 		}
 		if *replace {
 			ui.Field("Режим", "замена субтитров")
