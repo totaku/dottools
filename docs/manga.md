@@ -2,6 +2,10 @@
 
 Утилита для macOS на Apple Silicon. Собирает обложку и главы манги в один CBZ или создаёт отдельный CBZ для каждого тома серии.
 
+[Все утилиты](../README.md) · [Исходный код](../src/manga/)
+
+Флаг `--version` показывает версию и дату сборки. Используйте `manga -d ~/Downloads/Manga --out-dir ready`, чтобы сохранить том или серию в `~/Downloads/Manga/ready/`. Поддерживается и абсолютный путь. С `--dry-run` выходная папка не создаётся.
+
 ## Быстрый старт
 
 Положите обложку рядом с архивами глав. Распаковывать их не нужно.
@@ -123,9 +127,9 @@ manga --help
 
 ## Сборка из исходников
 
-Для сборки нужны Go и Xcode Command Line Tools. [Обработка изображений](../src/manga_image.go) использует системные ImageIO и Core Graphics через cgo. Сборку [программы](../src/manga.go) запускайте из корня проекта. [Тесты manga](../tests/manga_test.go) входят в [общую проверку](development.md).
+Для сборки нужны Go и Xcode Command Line Tools. [Обработка изображений](../src/manga/manga_image.go) использует системные ImageIO и Core Graphics через cgo. Сборку [программы](../src/manga/manga.go) запускайте из корня проекта. [Тесты manga](../tests/manga_test.go) входят в [общую проверку](development.md).
 
 ```fish
 cd ~/.tools
-env CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 CGO_CFLAGS="-O2 -g -mmacosx-version-min=13.0" CGO_LDFLAGS="-O2 -g -mmacosx-version-min=13.0" go build -trimpath -ldflags="-s -w" -o manga src/manga.go src/manga_image.go
+make build
 ```

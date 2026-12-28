@@ -1,4 +1,4 @@
-// Build with go build -trimpath -o manga manga.go manga_image.go
+// make build
 package main
 
 import (
@@ -19,12 +19,16 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"tools.local/src/internal/cli"
 )
 
 const usage = `manga [параметры] [имя тома]
   manga "Берсерк — Том 01"                Собрать том в текущей папке
   manga -d ~/Downloads/Manga "Том 01"     Выбрать папку с главами
   -d, --dir    Папка с главами и готовым томом
+  --out-dir ПАПКА  Папка для готовых CBZ
+  --version    Версия и дата сборки
+  -h, --help   Показать справку
   --series     Собирать серию, включая папки с номерами без слова «Том»
   --exclude N  Пропустить тома по номеру, например --exclude 3,12
   --optimize   InkPad 4 · оттенки серого, до 1404 × 1872 без увеличения
@@ -42,11 +46,7 @@ const usage = `manga [параметры] [имя тома]
 Заменяются только тома с меткой manga. При ошибке старый том сохраняется.`
 
 func main() {
-	args := os.Args[1:]
-	if err := run(args); err != nil {
-		fmt.Fprintln(os.Stderr, "Ошибка:", err)
-		os.Exit(1)
-	}
+	cli.Exit(run(os.Args[1:]))
 }
 
 func run(args []string) error {
@@ -54,6 +54,8 @@ func run(args []string) error {
 	flags.SetOutput(io.Discard)
 	flags.Usage = func() { fmt.Println(usage) }
 	var opt options
+	version := flags.Bool("version", false, "")
+	output := flags.String("out-dir", "", "")
 	excluded := make(map[string]bool)
 	flags.Func("exclude", "", func(value string) error {
 		for _, part := range strings.Split(value, ",") {
@@ -84,7 +86,7 @@ func run(args []string) error {
 		}
 		if strings.HasPrefix(a, "-") {
 			switches = append(switches, a)
-			if (a == "-d" || a == "--dir" || a == "--exclude" || a == "-exclude") && i+1 < len(args) {
+			if (a == "-d" || a == "--dir" || a == "-dir" || a == "--out-dir" || a == "-out-dir" || a == "--exclude" || a == "-exclude") && i+1 < len(args) {
 				i++
 				switches = append(switches, args[i])
 			}
@@ -97,6 +99,10 @@ func run(args []string) error {
 			return nil
 		}
 		return fmt.Errorf("%w (справка: manga --help)", err)
+	}
+	if *version {
+		cli.PrintVersion()
+		return nil
 	}
 	args = positionals
 	hasDir := false
@@ -148,6 +154,17 @@ func run(args []string) error {
 	if name == "" {
 		return fmt.Errorf("пустое имя тома")
 	}
+	opt.output = dir
+	if *output != "" {
+		if filepath.IsAbs(*output) {
+			opt.output = *output
+		} else {
+			opt.output = filepath.Join(dir, *output)
+		}
+		if !auto && filepath.Base(name) != name {
+			return fmt.Errorf("с --out-dir укажите имя без пути")
+		}
+	}
 	if auto || *series || len(excluded) > 0 {
 		if handled, err := opt.mergeSeries(dir, name, *series, excluded); handled || err != nil {
 			return err
@@ -158,7 +175,7 @@ func run(args []string) error {
 	}
 	out := name
 	if !filepath.IsAbs(name) {
-		out = filepath.Join(dir, name)
+		out = filepath.Join(opt.output, name)
 	}
 	return opt.merge(dir, out)
 }
@@ -230,9 +247,9 @@ func (opt options) mergeSeries(dir, title string, explicit bool, excluded map[st
 	sort.Slice(jobs, func(i, j int) bool { return naturalLess(jobs[i].number, jobs[j].number) })
 	fmt.Printf("Серия «%s» · Томов: %d\nВ сборку войдут только папки томов.\n", title, len(jobs))
 	var failed []string
-	for _, j := range jobs {
-		out := filepath.Join(dir, fmt.Sprintf("%s — Том %s.cbz", title, j.number))
-		fmt.Printf("\n%s → %s\n", j.folder, filepath.Base(out))
+	for idx, j := range jobs {
+		out := filepath.Join(opt.output, fmt.Sprintf("%s — Том %s.cbz", title, j.number))
+		fmt.Printf("\n[%02d/%02d] %s → %s\n", idx+1, len(jobs), j.folder, filepath.Base(out))
 		if err := opt.merge(filepath.Join(dir, j.folder), out); err != nil {
 			fmt.Fprintf(os.Stderr, "Ошибка в папке «%s»: %v\n", j.folder, err)
 			failed = append(failed, j.folder)
@@ -378,6 +395,9 @@ func (opt options) merge(dir, out string) error {
 	if opt.dry {
 		fmt.Println("Предпросмотр · файл не будет записан")
 	} else {
+		if err := os.MkdirAll(filepath.Dir(out), 0755); err != nil {
+			return err
+		}
 		tmp, err = os.CreateTemp(filepath.Dir(out), ".manga-*")
 		if err != nil {
 			return err
@@ -466,7 +486,7 @@ func (opt options) merge(dir, out string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("\n✓ %s\n  %s\n", out, summary)
+	fmt.Printf("\n%s %s\n  %s\n", cli.Color(os.Stdout, "32", "✓"), out, summary)
 	return nil
 }
 

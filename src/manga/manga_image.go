@@ -60,6 +60,7 @@ import (
 )
 
 type options struct {
+	output                             string
 	optimize, split, crop, dedupe, dry bool
 }
 

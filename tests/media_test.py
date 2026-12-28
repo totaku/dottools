@@ -65,7 +65,7 @@ def subtitle_defaults_test():
     run("mkvmerge", "-q", "-o", "multi.mkv", "2.mkv",
         "--default-track-flag", "0:yes", "--language", "0:eng", sub)
     Path("2.mkv").unlink()
-    Path("subs/multi.srt").write_bytes(Path(sub).read_bytes())
+    Path("subs/multi.srt").write_bytes(Path(sub).read_bytes().replace(b"Hello", b"New"))
 
     def flags(path):
         return [t["properties"]["default_track"] for t in identify(path)["tracks"]
@@ -120,6 +120,80 @@ def video_tests():
         run("video_extractor", flag, value, fails=True)
 
 
+def advanced_tests():
+    for name in ("conv", "manga", "video_extractor"):
+        assert name in run(name, "--version")
+    root = Path("video")
+    root.mkdir()
+    shutil.copy("1.mp4", root / "clip.mp4")
+    args = ("video_extractor", "--dir", str(root), "--start", "00:01", "--end", "3",
+            "--count", "3", "--format", "png", "--timestamps", "--contact-sheet",
+            "--width", "80", "--out-dir", "cut")
+    run(*args, "--dry-run")
+    assert not (root / "cut").exists()
+    run(*args)
+    assert len(list((root / "cut").glob("*.png"))) == 3
+    first = root / "cut/img-e01-001-00-00-01.000.png"
+    assert int.from_bytes(first.read_bytes()[16:20], "big") == 80
+    assert (root / "cut/img-e01-sheet-001.jpg").exists()
+    run("video_extractor", "-d", str(root), "--scene", "--format", "webp")
+    assert (root / "img/img-e01-001.webp").read_bytes()[8:12] == b"WEBP"
+    run("video_extractor", "-d", str(root), "--count", "2", "--rate", "1", fails=True)
+    run("video_extractor", "-d", str(root), "--count", "41", fails=True)
+    pages = root / "pages"
+    pages.mkdir()
+    shutil.copy(first, pages / "cover.png")
+    run("manga", "-d", str(pages), "--out-dir", "ready", "--dry-run")
+    assert not (pages / "ready").exists()
+    run("manga", "-d", str(pages), "--out-dir", "ready")
+    assert (pages / "ready/pages.cbz").exists()
+    folder = Path("season")
+    subs = folder / "subs"
+    subs.mkdir(parents=True)
+    run("ffmpeg", "-v", "error", "-i", "1.mp4", "-f", "lavfi", "-i", "anullsrc=d=4",
+        "-map", "0:v", "-map", "1:a", "-map", "1:a", "-c:v", "copy", "-c:a", "aac",
+        "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn", "season/01.mkv")
+    for lang in ("eng", "rus"):
+        (subs / f"01.{lang}.srt").write_text(f"1\n00:00:00,000 --> 00:00:01,000\n{lang}\n\n")
+    video = folder / "01.mkv"
+    orig = video.read_bytes()
+    run("conv", "--dir", "season", "--multi", "--dry-run", "--audio-lang", "jpn")
+    assert video.read_bytes() == orig
+    run("conv", "--dir", "season", "--multi", "--audio-lang", "jpn")
+    info = identify(video)
+    assert [t["properties"]["default_track"] for t in info["tracks"][1:]] == [False, True, True, False]
+    orig = video.read_bytes()
+    run("conv", "-d", "season", "--multi")
+    assert video.read_bytes() == orig
+    run("conv", "-d", "season", "--remove-subs", "eng")
+    assert len(identify(video)["tracks"]) == 4
+    run("conv", "-d", "season", "--audio-only", "--audio-lang", "eng")
+    assert identify(video)["tracks"][1]["properties"]["default_track"]
+    (subs / "01.rus.srt").unlink()
+    (subs / "01.ass").write_text("""[Script Info]
+ScriptType: v4.00+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,18,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,Hello
+""")
+    fonts = folder / "fonts"
+    fonts.mkdir()
+    for name in ("Arial.ttf", "Verdana.ttf"):
+        shutil.copy(Path("/System/Library/Fonts/Supplemental") / name, fonts)
+    run("conv", "-d", "season", "--replace-subs", "--smart-fonts")
+    info = identify(video)
+    assert len(info["tracks"]) == 4 and info["tracks"][-1]["properties"]["codec_id"] == "S_TEXT/ASS"
+    assert [a["file_name"] for a in info["attachments"]] == ["Arial.ttf"]
+    orig = video.read_bytes()
+    run("conv", "-d", "season", "--smart-fonts")
+    assert video.read_bytes() == orig
+    run("conv", "-d", "season", "--remove-subs", "all")
+    assert not any(t["type"] == "subtitles" for t in identify(video)["tracks"])
+
+
 with tempfile.TemporaryDirectory() as tmp:
     os.chdir(tmp)
     Path("terminal-notifier").symlink_to("/usr/bin/true")
@@ -129,11 +203,12 @@ with tempfile.TemporaryDirectory() as tmp:
         help_text = run(program, "--help")
         assert help_text == run(program, "-h")
         assert "--workers" in help_text and "--parallel" in help_text
-        assert all(line.startswith(("  --", "  -h, --help")) for line in help_text.splitlines()[1:])
+        assert all(line.startswith(("  --", "  -h, --help", "  -d, --dir", "  " + program + " ")) for line in help_text.splitlines()[1:])
         run(program, "--parallel", "--workers", "0", fails=True)
         run(program, "ignored.mkv", fails=True)
     run("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
         "testsrc2=size=160x120:rate=10:duration=4", "-c:v", "mpeg4", "-g", "30", "1.mp4")
+    advanced_tests()
     video_tests()
     conv_tests()
     subtitle_defaults_test()

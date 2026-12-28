@@ -4,13 +4,15 @@
 
 | Программа | Задача | Первый запуск |
 | --- | --- | --- |
-| [conv](docs/conv.md) | Добавить субтитры и шрифты к видео | `conv --test` |
+| [conv](docs/conv.md) | Управлять субтитрами, шрифтами и основным аудио | `conv --dry-run` |
 | [manga](docs/manga.md) | Собрать том или серию в CBZ | `manga --dry-run` |
-| [video_extractor](docs/video_extractor.md) | Извлечь кадры в JPEG | `video_extractor --rate 1/10` |
+| [video_extractor](docs/video_extractor.md) | Извлечь кадры и собрать лист миниатюр | `video_extractor --count 12 --contact-sheet` |
 
 **`conv` без параметров заменяет исходные MKV.** Чтобы сохранить оригиналы, используйте `conv --keep`.
 
-Для запуска по имени добавьте `~/.tools` в `PATH`. В fish достаточно один раз выполнить `fish_add_path ~/.tools`. Справка по каждой программе доступна через `--help` или `-h`.
+Для запуска по имени добавьте `~/.tools` в `PATH`. В fish достаточно один раз выполнить `fish_add_path ~/.tools`. Для подсказок по Tab выполните `make -C ~/.tools completions`.
+
+Общие параметры — `-d` или `--dir`, `--out-dir`, `--dry-run`, `--version` и `--help` (`-h`).
 
 Сторонние программы в этой папке — редактор `micro` и загрузчик `yt-dlp`.
 

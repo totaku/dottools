@@ -2,27 +2,38 @@
 
 [Все утилиты](../README.md)
 
-Команды выполняются из `~/.tools`. Для полной проверки нужны Go 1.24 или новее, Xcode Command Line Tools, Python 3, FFmpeg и MKVToolNix.
-
-## Проверка без замены программ
+Из `~/.tools` запустите нужную цель Make. Для сборки требуются Go 1.24 или новее и Xcode Command Line Tools. Для полного набора тестов на macOS нужны Python 3, FFmpeg, MKVToolNix, Fontconfig, WebP и стандартные шрифты Arial и Verdana. При наличии fish дополнительно проверяется автодополнение.
 
 ```fish
 cd ~/.tools
-sh tests/run.sh
+brew install go python ffmpeg mkvtoolnix fontconfig webp fish
 ```
 
-[Сценарий](../tests/run.sh) запускает [тесты manga](../tests/manga_test.go) с временными копиями исходников, проверяет обе видеопрограммы через `go vet` и собирает их во временной папке. [Тесты видео](../tests/media_test.py) создают короткий ролик, субтитры и вложение. Уведомления при проверке отключены подменой `terminal-notifier` только в окружении теста.
+| Команда | Результат |
+| --- | --- |
+| `make build` | Три программы в `.build/`. Рабочие версии в корне остаются прежними |
+| `make test` | Сборка, `go vet`, тесты manga, тесты на временных видео и проверка подсказок |
+| `make install` | Сборка и тесты, затем замена трёх программ в корне |
+| `make completions` | Символические ссылки в `~/.config/fish/completions/` без перезаписи чужих файлов |
 
-Для проверки уже установленных в корне видеопрограмм выполните `python3 tests/media_test.py .`.
+Версию задаёт переменная `VERSION` в [Makefile](../Makefile). Для разовой сборки можно указать `make build VERSION=1.0.1`. Дата берётся из системного календаря при сборке. Проверьте результат командой `.build/conv --version`.
 
-## Обновление исполняемых файлов
+## Исходники и тесты
 
-После успешной проверки выполните нужную команду. Каждая заменяет соответствующую программу в корне.
+У [conv](../src/conv/), [manga](../src/manga/) и [video_extractor](../src/video_extractor/) свои пакеты. [Общий код](../src/internal/cli/batch.go) содержит оформление вывода, версию, параметры видеопрограмм, распределение заданий и уведомления. При выводе в файл и при заданной переменной `NO_COLOR` цвет отключается.
+
+[Сценарий](../tests/run.sh) запускает [тесты manga](../tests/manga_test.go) с временными копиями исходников. [Тесты видео](../tests/media_test.py) создают временные видео, субтитры, аудиодорожки и вложения. В процессе теста уведомления отключаются через локальную подмену `terminal-notifier`. Проверить уже установленные программы можно командой `python3 tests/media_test.py .`.
+
+## Подсказки fish
+
+После `make completions` откройте новую сессию fish. Наберите `conv --` и нажмите Tab. У `video_extractor --format` предлагаются `jpeg`, `png` и `webp`. Для проверки без постоянной установки выполните в fish следующие команды.
 
 ```fish
-go build -o conv src/conv.go src/batch.go
-go build -o video_extractor src/video_extractor.go src/batch.go
-env CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 CGO_CFLAGS="-O2 -g -mmacosx-version-min=13.0" CGO_LDFLAGS="-O2 -g -mmacosx-version-min=13.0" go build -trimpath -ldflags="-s -w" -o manga src/manga.go src/manga_image.go
+set -p fish_complete_path ~/.tools/completions
+complete -C 'conv --audio'
+complete -C 'video_extractor --format '
 ```
 
-[Общий код](../src/batch.go) отвечает за параллельную обработку, сводку, уведомления и коды выхода. После его изменения пересоберите обе видеопрограммы.
+## Локальная история
+
+[Список исключений](../.gitignore) оставляет за пределами Git исполняемые файлы, каталог сборки, служебные файлы и [архив](../old/). Пока локальные метаданные лежат в `.history/`, историю можно смотреть через `git --git-dir=.history log --oneline`. Однократно выполните `make git-init` в исходной папке, чтобы переименовать `.history` в `.git` и использовать обычные команды Git. При уже существующем `.git` команда остановится. Для обычного клона этот шаг не нужен.

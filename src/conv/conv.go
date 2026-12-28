@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"tools.local/src/internal/cli"
 )
 
 // Флаги командной строки
@@ -21,7 +22,7 @@ var (
 	fontsDir     = flag.String("fonts-dir", "fonts", "`ПАПКА` Директория со шрифтами")
 	subsDir      = flag.String("subs-dir", "subs", "`ПАПКА` Директория с субтитрами")
 	keepOriginal = flag.Bool("keep", false, "Сохранять MKV в отдельную папку. MP4 всегда остаются на месте")
-	outputDir    = flag.String("out-dir", "conv", "`ПАПКА` Директория для выходных файлов (используется только с --keep)")
+	outputDir    = flag.String("out-dir", "conv", "`ПАПКА` Папка результата, включает --keep")
 	testMode     = flag.Bool("test", false, "Тестовый режим (конвертировать только первый файл в папку test)")
 )
 
@@ -46,13 +47,17 @@ type mkvmergeTrack struct {
 	ID         int    `json:"id"`
 	Type       string `json:"type"`
 	Properties struct {
-		Default *bool `json:"default_track"`
+		Language string `json:"language"`
+		Codec    string `json:"codec_id"`
+		Default  *bool  `json:"default_track"`
 	} `json:"properties"`
 }
 
 type mkvmergeInfo struct {
-	Attachments []json.RawMessage `json:"attachments"`
-	Tracks      []mkvmergeTrack   `json:"tracks"`
+	Attachments []struct {
+		Name string `json:"file_name"`
+	} `json:"attachments"`
+	Tracks []mkvmergeTrack `json:"tracks"`
 }
 
 func identify(video string) (*mkvmergeInfo, error) {
@@ -75,56 +80,6 @@ func (info *mkvmergeInfo) subtitles() []int {
 		}
 	}
 	return ids
-}
-
-// mkvmerge добавляет внешний файл последним. mkvpropedit нумерует
-// субтитры отдельно от звука и видео, начиная с единицы.
-func (info *mkvmergeInfo) defaultEdits() []string {
-	total := len(info.subtitles())
-	var edits []string
-	n := 0
-	for _, track := range info.Tracks {
-		if track.Type != "subtitles" {
-			continue
-		}
-		n++
-		if !*defaultTrack && n != total {
-			continue
-		}
-		want := *defaultTrack && n == total
-		if got := track.Properties.Default; got != nil && *got == want {
-			continue
-		}
-		flagValue := "flag-default=0"
-		if want {
-			flagValue = "flag-default=1"
-		}
-		edits = append(edits, "--edit", fmt.Sprintf("track:s%d", n), "--set", flagValue)
-	}
-	return edits
-}
-
-func verifyOutput(path string, before *mkvmergeInfo) error {
-	for attempt := 0; attempt < 2; attempt++ {
-		after, err := identify(path)
-		if err != nil {
-			return err
-		}
-		if len(after.Tracks) != len(before.Tracks)+1 || len(after.subtitles()) != len(before.subtitles())+1 || len(after.Attachments) < len(before.Attachments) {
-			return fmt.Errorf("неожиданное количество дорожек или вложений после сборки")
-		}
-		edits := after.defaultEdits()
-		if len(edits) == 0 {
-			return nil
-		}
-		if attempt == 1 {
-			break
-		}
-		if data, err := exec.Command("mkvpropedit", append([]string{path}, edits...)...).CombinedOutput(); err != nil {
-			return fmt.Errorf("не удалось исправить флаги субтитров через mkvpropedit: %w %s", err, data)
-		}
-	}
-	return fmt.Errorf("не удалось подтвердить флаги субтитров по умолчанию")
 }
 
 func stem(name string) string { return strings.TrimSuffix(name, filepath.Ext(name)) }
@@ -163,28 +118,7 @@ func subtitle(name string, entries []os.DirEntry) (string, error) {
 	return filepath.Join(*subsDir, variants[0]), nil
 }
 
-func fontArguments() ([]string, error) {
-	entries, err := os.ReadDir(*fontsDir)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	types := map[string]string{".ttf": "application/x-font-ttf", ".otf": "application/x-font-opentype", ".woff": "application/font-woff", ".woff2": "application/font-woff2"}
-	var args []string
-	for _, e := range entries {
-		if mime, ok := types[strings.ToLower(filepath.Ext(e.Name()))]; ok && e.Type().IsRegular() {
-			args = append(args, "--attachment-mime-type", mime, "--attach-file", filepath.Join(*fontsDir, e.Name()))
-		}
-	}
-	return args, nil
-}
-
-func merge(video, sub, dest string, fonts []string) (int64, error) {
-	if !waitForFile(video, *quietMode) || !waitForFile(sub, *quietMode) {
-		return 0, fmt.Errorf("видео или субтитры недоступны")
-	}
+func merge(video, dest string, plan *mergePlan) (int64, error) {
 	original, err := os.Stat(video)
 	if err != nil {
 		return 0, err
@@ -193,10 +127,6 @@ func merge(video, sub, dest string, fonts []string) (int64, error) {
 		if _, err := os.Lstat(dest); !os.IsNotExist(err) {
 			return 0, fmt.Errorf("проверьте путь, файл уже существует или недоступен: %s", dest)
 		}
-	}
-	before, err := identify(video)
-	if err != nil {
-		return 0, err
 	}
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -209,22 +139,11 @@ func merge(video, sub, dest string, fonts []string) (int64, error) {
 	defer os.RemoveAll(tmp)
 	out := filepath.Join(tmp, "result.mkv")
 	args := []string{"--output", out}
-	selected := "no"
-	if *defaultTrack {
-		selected = "yes"
-		for _, id := range before.subtitles() {
-			args = append(args, "--default-track-flag", fmt.Sprintf("%d:no", id))
-		}
-	}
-	args = append(args, video, "--language", "0:"+*subsLang, "--track-name", "0:"+*trackName, "--default-track-flag", "0:"+selected, sub)
-	args = append(args, fonts...)
-	if !*quietMode {
-		fmt.Printf("%s + %s → %s\n", filepath.Base(video), sub, dest)
-	}
+	args = append(args, plan.args...)
 	if data, err := exec.Command("mkvmerge", args...).CombinedOutput(); err != nil {
 		return 0, fmt.Errorf("mkvmerge: %w\n%s", err, data)
 	}
-	if err := verifyOutput(out, before); err != nil {
+	if err := plan.verify(out); err != nil {
 		return 0, err
 	}
 	info, err := os.Stat(out)
@@ -252,8 +171,8 @@ func merge(video, sub, dest string, fonts []string) (int64, error) {
 	} else if err := os.Link(out, dest); err != nil {
 		return 0, err
 	}
-	if *fullOutput || (*testMode && !*quietMode) {
-		fmt.Printf("%s: %s\n", dest, formatSize(info.Size()))
+	if *cli.Full || (*testMode && !*cli.Quiet) {
+		fmt.Printf("%s: %s\n", dest, cli.Size(info.Size()))
 		if data, err := exec.Command("mkvmerge", "-i", dest).CombinedOutput(); err == nil {
 			fmt.Println(string(data))
 		}
@@ -262,7 +181,7 @@ func merge(video, sub, dest string, fonts []string) (int64, error) {
 }
 
 func run() error {
-	if err := parseFlags("mkvmerge"); err != nil {
+	if err := cli.Parse("mkvmerge", "  conv --test\n  conv --keep --dry-run\n  conv --keep --multi --audio-lang jpn"); err != nil {
 		return err
 	}
 	if *maxAttempts < 1 || *waitTime < 0 {
@@ -276,7 +195,7 @@ func run() error {
 			}
 		})
 		if custom {
-			return fmt.Errorf("используйте --out-dir вместе с --keep")
+			*keepOriginal = true
 		}
 	}
 	cwd, err := os.Getwd()
@@ -326,23 +245,40 @@ func run() error {
 			break
 		}
 	}
-	subs, err := os.ReadDir(*subsDir)
-	if err != nil {
+	if err := validateOptions(); err != nil {
 		return err
 	}
-	fonts, err := fontArguments()
-	if err != nil {
-		return err
+	var subs []os.DirEntry
+	if adding() {
+		subs, err = os.ReadDir(*subsDir)
+		if err != nil {
+			return err
+		}
 	}
-	return processBatch(files, func(video string, _ int) result {
-		sub, err := subtitle(stem(filepath.Base(video)), subs)
+	return cli.Batch(files, func(video string, _ int) cli.Result {
+		plan, err := prepare(video, subs)
 		if err != nil {
-			return result{err: err}
+			return cli.Result{Err: err}
 		}
-		size, err := merge(video, sub, destinations[video], fonts)
+		if !*cli.Quiet && (*cli.Full || *cli.Dry || *testMode) {
+			fmt.Printf("%s → %s · %s\n", filepath.Base(video), destinations[video], strings.Join(plan.notes, ", "))
+		}
+		if !plan.changed {
+			return cli.Result{Skipped: true}
+		}
+		if video != destinations[video] {
+			if _, err := os.Lstat(destinations[video]); !os.IsNotExist(err) {
+				return cli.Result{Err: fmt.Errorf("проверьте путь: %s", destinations[video])}
+			}
+		}
+		if *cli.Dry {
+			return cli.Result{}
+		}
+		size, err := merge(video, destinations[video], plan)
 		if err != nil {
-			return result{err: err}
+			return cli.Result{Err: err}
 		}
-		return result{count: 1, bytes: size}
+		return cli.Result{Count: 1, Bytes: size}
 	}, "Создано MKV")
 }
+func main() { cli.Exit(run()) }
