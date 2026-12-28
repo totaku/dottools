@@ -132,7 +132,7 @@ func merge(video, dest string, plan *mergePlan) (int64, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return 0, err
 	}
-	tmp, err := os.MkdirTemp(dir, ".conv-")
+	tmp, err := os.MkdirTemp(dir, ".subs-")
 	if err != nil {
 		return 0, err
 	}
@@ -181,7 +181,7 @@ func merge(video, dest string, plan *mergePlan) (int64, error) {
 }
 
 func run() error {
-	if err := cli.Parse("mkvmerge", "  conv --test\n  conv --keep --dry-run\n  conv --keep --multi --audio-lang jpn"); err != nil {
+	if err := cli.Parse("mkvmerge", "  subs --test\n  subs --keep --dry-run\n  subs --keep --multi --audio-lang jpn"); err != nil {
 		return err
 	}
 	if *maxAttempts < 1 || *waitTime < 0 {

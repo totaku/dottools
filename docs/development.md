@@ -16,22 +16,22 @@ brew install go python ffmpeg mkvtoolnix fontconfig webp fish
 | `make install` | Сборка и тесты, затем замена трёх программ в корне |
 | `make completions` | Символические ссылки в `~/.config/fish/completions/` без перезаписи чужих файлов |
 
-Версию задаёт переменная `VERSION` в [Makefile](../src/Makefile). Для разовой сборки можно указать `make build VERSION=1.0.1`. Дата берётся из системного календаря при сборке. Проверьте результат командой `.build/conv --version`.
+Версию задаёт переменная `VERSION` в [Makefile](../src/Makefile). Для разовой сборки можно указать `make build VERSION=1.0.1`. Дата берётся из системного календаря при сборке. Проверьте результат командой `.build/subs --version`.
 
 ## Исходники и тесты
 
-У [conv](../src/conv/), [manga](../src/manga/) и [video_extractor](../src/video_extractor/) свои пакеты. [Общий код](../src/internal/cli/batch.go) содержит оформление вывода, версию, параметры видеопрограмм, распределение заданий и уведомления. При выводе в файл и при заданной переменной `NO_COLOR` цвет отключается.
+У [subs](../src/subs/), [manga](../src/manga/) и [shot](../src/shot/) свои пакеты. [Общий код](../src/internal/cli/batch.go) содержит оформление вывода, версию, параметры видеопрограмм, распределение заданий и уведомления. При выводе в файл и при заданной переменной `NO_COLOR` цвет отключается.
 
 [Сценарий](../src/tests/run.sh) запускает [тесты manga](../src/tests/manga_test.go) с временными копиями исходников. [Тесты видео](../src/tests/media_test.py) создают временные видео, субтитры, аудиодорожки и вложения. В процессе теста уведомления отключаются через локальную подмену `terminal-notifier`. Проверить уже установленные программы можно командой `python3 tests/media_test.py ..`.
 
 ## Подсказки fish
 
-После `make completions` откройте новую сессию fish. Наберите `conv --` и нажмите Tab. У `video_extractor --format` предлагаются `jpeg`, `png` и `webp`. Для проверки без постоянной установки выполните в fish следующие команды.
+После `make completions` откройте новую сессию fish. Наберите `subs --` и нажмите Tab. У `shot --format` предлагаются `jpeg`, `png` и `webp`. Для проверки без постоянной установки выполните в fish следующие команды.
 
 ```fish
 set -p fish_complete_path ~/.tools/completions
-complete -C 'conv --audio'
-complete -C 'video_extractor --format '
+complete -C 'subs --audio'
+complete -C 'shot --format '
 ```
 
 ## Локальная история

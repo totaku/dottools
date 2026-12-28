@@ -1,4 +1,4 @@
-PROGRAMS := conv manga video_extractor
+PROGRAMS := subs manga shot
 VERSION ?= 1.0.0
 DATE := $(shell date +%Y-%m-%d)
 LDFLAGS := -s -w -X tools.local/src/internal/cli.Version=$(VERSION) -X tools.local/src/internal/cli.BuildDate=$(DATE)

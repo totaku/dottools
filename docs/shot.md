@@ -1,18 +1,18 @@
-# video_extractor
+# shot
 
-[Все утилиты](../README.md) · [Исходный код](../src/video_extractor/)
+[Все утилиты](../README.md) · [Исходный код](../src/shot/)
 
-`video_extractor` сохраняет кадры всех видео из выбранной папки в JPEG, PNG или WebP. Подходит для подборки превью. Исходные видео остаются на месте.
+`shot` сохраняет кадры всех видео из выбранной папки в JPEG, PNG или WebP. Подходит для подборки превью. Исходные видео остаются на месте.
 
 ## Установка
 
-Для готовой [программы](../video_extractor) нужны macOS на Apple Silicon и FFmpeg. Настройка `PATH` описана в [общем README](../README.md).
+Для готовой [программы](../shot) нужны macOS на Apple Silicon и FFmpeg. Настройка `PATH` описана в [общем README](../README.md).
 
 ```fish
 brew install ffmpeg webp
 ffmpeg -version
 ffprobe -version
-video_extractor --help
+shot --help
 ```
 
 Для WebP нужен `cwebp` из пакета `webp`. В режиме `--full` программа дополнительно запрашивает длительность через `ffprobe`. Если он недоступен, извлечение продолжается. Вместо длительности появится «неизвестно».
@@ -22,7 +22,7 @@ video_extractor --help
 Перейдите в папку с видео и выполните команду.
 
 ```fish
-video_extractor
+shot
 ```
 
 По умолчанию программа обрабатывает видео по очереди и сохраняет в `img/` примерно один кадр на каждые 10 секунд. Для двух роликов длиной около 20 секунд результат может выглядеть так.
@@ -91,25 +91,25 @@ FFmpeg выбирает первый доступный кадр каждого 
 ## Примеры
 
 ```fish
-video_extractor -d ~/Movies --count 20 --contact-sheet --out-dir review
-video_extractor --start 00:30 --end 01:20 --scene --format png --timestamps --out-dir scenes
-video_extractor --rate 1/5 --width 1280 --format webp --out-dir web
+shot -d ~/Movies --count 20 --contact-sheet --out-dir review
+shot --start 00:30 --end 01:20 --scene --format png --timestamps --out-dir scenes
+shot --rate 1/5 --width 1280 --format webp --out-dir web
 ```
 
 Кадр с меткой времени получит имя вроде `img-e01-001-00-00-30.000.png`. Лист `img-e01-sheet-001.jpg` содержит до пяти миниатюр в ряду. Кадры сохраняются отдельно. Флаг `--quality` задаёт качество отдельных JPEG.
 
 ```fish
 # Редкие превью длинных видео
-video_extractor --rate 1/30 --quality 6 --out-dir "Обзор серий"
+shot --rate 1/30 --quality 6 --out-dir "Обзор серий"
 
 # Более частые кадры для коротких роликов
-video_extractor --rate 1/1 --full --out-dir short
+shot --rate 1/1 --full --out-dir short
 
 # Два видео одновременно, по кадру каждые пять секунд
-video_extractor --parallel --workers 2 --rate 1/5 --out-dir preview
+shot --parallel --workers 2 --rate 1/5 --out-dir preview
 
 # Минимум сообщений
-video_extractor --quiet --out-dir batch
+shot --quiet --out-dir batch
 ```
 
 Каждый процесс FFmpeg сам выбирает число потоков. Параметр `--workers` ограничивает число видео в работе. Если компьютер перегружен, уменьшите его или уберите `--parallel`.

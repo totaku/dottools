@@ -148,7 +148,7 @@ func processVideo(video string, number int, selection sampling) cli.Result {
 }
 func run() error {
 	flag.StringVar(outputDir, "outdir", "img", "Совместимость с --out-dir")
-	if err := cli.Parse("ffmpeg", "  video_extractor --count 12 --contact-sheet\n  video_extractor -d ~/Movies --rate 1/10 --format png"); err != nil {
+	if err := cli.Parse("ffmpeg", "  shot --count 12 --contact-sheet\n  shot -d ~/Movies --rate 1/10 --format png"); err != nil {
 		return err
 	}
 	selection, err := parseSampling()

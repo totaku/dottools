@@ -4,11 +4,11 @@
 
 | Программа | Задача | Первый запуск |
 | --- | --- | --- |
-| [conv](docs/conv.md) | Управлять субтитрами, шрифтами и основным аудио | `conv --dry-run` |
+| [subs](docs/subs.md) | Управлять субтитрами, шрифтами и основным аудио | `subs --dry-run` |
 | [manga](docs/manga.md) | Собрать том или серию в CBZ | `manga --dry-run` |
-| [video_extractor](docs/video_extractor.md) | Извлечь кадры и собрать лист миниатюр | `video_extractor --count 12 --contact-sheet` |
+| [shot](docs/shot.md) | Извлечь кадры и собрать лист миниатюр | `shot --count 12 --contact-sheet` |
 
-**`conv` без параметров заменяет исходные MKV.** Чтобы сохранить оригиналы, используйте `conv --keep`.
+**`subs` без параметров заменяет исходные MKV.** Чтобы сохранить оригиналы, используйте `subs --keep`.
 
 Для запуска по имени добавьте `~/.tools` в `PATH`. В fish достаточно один раз выполнить `fish_add_path ~/.tools`. Для подсказок по Tab выполните `make -C ~/.tools/src completions`.
 

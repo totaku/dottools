@@ -1,11 +1,13 @@
 /.history/
 /src/.build/
 /old/
-/conv
+/subs
 /manga
-/video_extractor
+/shot
 /micro
 /yt-dlp
 .DS_Store
 __pycache__/
 /src/.test.*/
+/conv
+/video_extractor
