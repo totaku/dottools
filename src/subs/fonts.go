@@ -44,7 +44,8 @@ func requiredFonts(subs []external) (map[string]bool, error) {
 	return names, nil
 }
 
-func (p *mergePlan) fonts(before *mkvmergeInfo, subs []external) error {
+func (p *mergePlan) fonts(before *mkvmergeInfo, subs []external, job *cli.Job) error {
+	job.Update("шрифты", "", 0, 0)
 	needed, err := requiredFonts(subs)
 	if err != nil {
 		return err
@@ -72,7 +73,7 @@ func (p *mergePlan) fonts(before *mkvmergeInfo, subs []external) error {
 				if *smart {
 					return fmt.Errorf("не удалось определить семейство %s через fc-scan: %w", file, err)
 				}
-				cli.Warn("не удалось проверить шрифт %s: %v", file, err)
+				job.Warn("не удалось проверить шрифт %s: %v", file, err)
 			}
 			for _, f := range strings.Split(string(data), ",") {
 				name := family(f)
@@ -98,7 +99,7 @@ func (p *mergePlan) fonts(before *mkvmergeInfo, subs []external) error {
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		cli.Warn("%s: в %s не найдены семейства %s", subs[0].path, *fontsDir, strings.Join(missing, ", "))
+		job.Warn("%s: в %s не найдены семейства %s", subs[0].path, *fontsDir, strings.Join(missing, ", "))
 	}
 	return nil
 }

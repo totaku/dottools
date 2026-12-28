@@ -158,7 +158,10 @@ func readTimes(tmp string) ([]string, error) {
 	return times, os.Remove(path)
 }
 
-func (s sampling) extract(ctx context.Context, video, tmp, prefix string) error {
+func (s sampling) extract(ctx context.Context, video, tmp, prefix string, job *task) error {
+	if *count > 0 {
+		job.update("подсчёт", 0)
+	}
 	filter, err := s.filter(ctx, video)
 	if err != nil {
 		return err
@@ -170,7 +173,8 @@ func (s sampling) extract(ctx context.Context, video, tmp, prefix string) error 
 		args = append(args, "-q:v", *quality)
 	}
 	pattern := "%09d" + ext
-	if _, err = ffmpeg(ctx, tmp, append(args, pattern)...); err != nil {
+	job.update("извлечение", 0)
+	if err = job.extractFrames(ctx, tmp, s, append(args, pattern)...); err != nil {
 		return err
 	}
 	var times []string
@@ -188,6 +192,7 @@ func (s sampling) extract(ctx context.Context, video, tmp, prefix string) error 
 		return fmt.Errorf("неожиданное количество кадров: %d", n)
 	}
 	if *sheet {
+		job.update("миниатюры", 0)
 		cols := min(5, n)
 		rows := min(20, (n+cols-1)/cols)
 		tile := fmt.Sprintf("scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,tile=%dx%d:padding=2", cols, rows)
@@ -203,6 +208,7 @@ func (s sampling) extract(ctx context.Context, video, tmp, prefix string) error 
 		src := filepath.Join(tmp, f.Name())
 		dst := filepath.Join(tmp, name)
 		if *format == "webp" {
+			job.update("WebP", float64(i)/float64(n))
 			if msg, err := exec.CommandContext(ctx, "cwebp", "-quiet", "-lossless", src, "-o", dst+".webp").CombinedOutput(); err != nil {
 				return fmt.Errorf("cwebp: %w %s", err, msg)
 			}

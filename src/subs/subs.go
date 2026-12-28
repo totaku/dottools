@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -8,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -29,14 +32,12 @@ var (
 )
 
 // Проверяет существование файла с несколькими попытками
-func waitForFile(path string, quiet bool) bool {
+func waitForFile(path string, job *cli.Job) bool {
 	for i := 0; i < *maxAttempts; i++ {
 		if _, err := os.Stat(path); err == nil {
 			return true
 		}
-		if !quiet {
-			fmt.Printf("Попытка %d/%d: Ожидание файла %s...\n", i+1, *maxAttempts, path)
-		}
+		job.Update(fmt.Sprintf("ожидание %d/%d", i+1, *maxAttempts), "", 0, 0)
 		if i+1 < *maxAttempts {
 			time.Sleep(*waitTime)
 		}
@@ -120,7 +121,43 @@ func subtitle(name string, entries []os.DirEntry) (string, error) {
 	return filepath.Join(*subsDir, variants[0]), nil
 }
 
-func merge(video, dest string, plan *mergePlan) (int64, error) {
+func mux(job *cli.Job, args []string) error {
+	job.Update("сборка", "", 0, 0)
+	cmd := exec.Command("mkvmerge", args...)
+	var diagnostics bytes.Buffer
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	cmd.Stderr = &diagnostics
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	var messages strings.Builder
+	scan := bufio.NewScanner(pipe)
+	scan.Buffer(make([]byte, 4096), 1024*1024)
+	for scan.Scan() {
+		line := scan.Text()
+		if pct, ok := strings.CutPrefix(line, "#GUI#progress "); ok {
+			n, err := strconv.Atoi(strings.TrimSuffix(pct, "%"))
+			if err == nil {
+				f := float64(n) / 100
+				job.Update("сборка", "", f, f)
+			}
+		} else {
+			messages.WriteString(strings.TrimPrefix(line, "#GUI#") + "\n")
+		}
+	}
+	if scan.Err() != nil {
+		pipe.Close()
+	}
+	if err := cmd.Wait(); err != nil {
+		return fmt.Errorf("mkvmerge: %w %s", err, strings.TrimSpace(messages.String()+diagnostics.String()))
+	}
+	return scan.Err()
+}
+
+func merge(video, dest string, plan *mergePlan, job *cli.Job) (int64, error) {
 	original, err := os.Stat(video)
 	if err != nil {
 		return 0, err
@@ -140,11 +177,12 @@ func merge(video, dest string, plan *mergePlan) (int64, error) {
 	}
 	defer os.RemoveAll(tmp)
 	out := filepath.Join(tmp, "result.mkv")
-	args := []string{"--output", out}
+	args := []string{"--output", out, "--gui-mode"}
 	args = append(args, plan.args...)
-	if data, err := exec.Command("mkvmerge", args...).CombinedOutput(); err != nil {
-		return 0, fmt.Errorf("mkvmerge: %w\n%s", err, data)
+	if err := mux(job, args); err != nil {
+		return 0, err
 	}
+	job.Update("проверка MKV", "", 0, .99)
 	if err := plan.verify(out); err != nil {
 		return 0, err
 	}
@@ -173,10 +211,9 @@ func merge(video, dest string, plan *mergePlan) (int64, error) {
 	} else if err := os.Link(out, dest); err != nil {
 		return 0, err
 	}
-	if *cli.Full || (*testMode && !*cli.Quiet) {
-		fmt.Printf("%s: %s\n", dest, cli.Size(info.Size()))
+	if (*testMode || *cli.Full) && !*cli.Quiet {
 		if data, err := exec.Command("mkvmerge", "-i", dest).CombinedOutput(); err == nil {
-			fmt.Println(string(data))
+			job.Details.Write(data)
 		}
 	}
 	return info.Size(), nil
@@ -279,13 +316,65 @@ func run() error {
 			return fmt.Errorf("при чтении папки субтитров «%s»: %w", *subsDir, err)
 		}
 	}
-	return cli.Batch(files, func(video string, _ int) cli.Result {
-		plan, err := prepare(video, subs)
+	workers := min(*cli.Workers, len(files))
+	ui := cli.NewDisplay(*cli.Full, *cli.Quiet)
+	details := *cli.Full || *testMode || *cli.Dry
+	title := "Сборка MKV"
+	if *cli.Dry {
+		title = "Проверка без записи"
+	} else if *testMode {
+		title = "Пробная сборка"
+	}
+	dest := *outputDir
+	if !*keepOriginal && !*testMode {
+		hasMP4, hasMKV := false, false
+		for _, video := range files {
+			if video == destinations[video] {
+				hasMKV = true
+			} else {
+				hasMP4 = true
+			}
+		}
+		if hasMKV {
+			dest = "замена MKV на месте"
+			if hasMP4 {
+				dest += " · MP4 → conv/"
+			}
+		}
+	}
+	ui.Header("subs", title, cwd, dest, "Видео", len(files))
+	if !*cli.Quiet {
+		if adding() {
+			ui.Field("Субтитры", cli.PathText(*subsDir))
+		}
+		if *audio != "" {
+			ui.Field("Аудио", *audio)
+		}
+		if *remove != "" {
+			ui.Field("Удалить", *remove)
+		}
+		if *replace {
+			ui.Field("Режим", "замена субтитров")
+		}
+		ui.Field("Обработка", cli.Amount(workers, "процесс", "процесса", "процессов"))
+		ui.Rule()
+		fmt.Println()
+	}
+	var totals cli.Totals
+	elapsed := ui.Run(files, workers, func(job *cli.Job) cli.Result {
+		video := job.Path
+		job.Update("анализ", "", 0, 0)
+		plan, err := prepare(video, subs, job)
 		if err != nil {
 			return cli.Result{Err: err}
 		}
-		if !*cli.Quiet && (*cli.Full || *cli.Dry || *testMode) {
-			fmt.Printf("%s → %s · %s\n", filepath.Base(video), destinations[video], strings.Join(plan.notes, ", "))
+		if details && !*cli.Quiet {
+			for _, note := range plan.notes {
+				fmt.Fprintln(&job.Details, note)
+			}
+			if plan.changed {
+				fmt.Fprintln(&job.Details, "→", cli.PathText(destinations[video]))
+			}
 		}
 		if !plan.changed {
 			return cli.Result{Skipped: true}
@@ -298,11 +387,26 @@ func run() error {
 		if *cli.Dry {
 			return cli.Result{}
 		}
-		size, err := merge(video, destinations[video], plan)
+		size, err := merge(video, destinations[video], plan, job)
 		if err != nil {
 			return cli.Result{Err: err}
 		}
 		return cli.Result{Count: 1, Bytes: size}
-	}, "Создано MKV")
+	}, func(job *cli.Job) {
+		totals.Add(job.Result)
+		ui.Report(job, details)
+	})
+	label := "Собрано MKV"
+	if *cli.Dry {
+		label = "К сборке"
+	}
+	ui.Summary(totals, label, "", *cli.Dry, elapsed)
+	if !*cli.Dry {
+		cli.Notify(fmt.Sprintf("Собрано MKV: %d · без изменений: %d · ошибок: %d", totals.Success, totals.Skipped, totals.Failed))
+	}
+	if totals.Failed > 0 {
+		return cli.ErrReported
+	}
+	return nil
 }
 func main() { cli.Exit(run()) }

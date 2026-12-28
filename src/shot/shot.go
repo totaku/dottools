@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -31,26 +30,6 @@ var (
 
 // Поддерживаемые расширения видеофайлов
 var videoExtensions = []string{"avi", "mp4", "mkv", "mov", "flv", "wmv"}
-
-// getVideoDuration получает длительность видео
-func getVideoDuration(videoFile string) string {
-	cmd := exec.Command(
-		"ffprobe",
-		"-v", "error",
-		"-show_entries", "format=duration",
-		"-of", "default=noprint_wrappers=1:nokey=1",
-		videoFile,
-	)
-	output, err := cmd.Output()
-	if err != nil {
-		return "неизвестно"
-	}
-	duration, err := strconv.ParseFloat(strings.TrimSpace(string(output)), 64)
-	if err != nil {
-		return "неизвестно"
-	}
-	return fmt.Sprintf("%d:%02d", int(duration)/60, int(duration)%60)
-}
 
 func rateValue(value string) (float64, error) {
 	parts := strings.Split(value, "/")
@@ -78,7 +57,7 @@ func rateValue(value string) (float64, error) {
 	return rate, nil
 }
 
-func processVideo(video string, number int, selection sampling) cli.Result {
+func processVideo(video string, number int, selection sampling, job *task) cli.Result {
 	prefix := fmt.Sprintf("img-e%02d-", number)
 	ext := *format
 	if ext == "jpeg" {
@@ -90,17 +69,19 @@ func processVideo(video string, number int, selection sampling) cli.Result {
 			return cli.Result{Err: fmt.Errorf("проверьте %s или выберите другую папку через --out-dir", first)}
 		}
 	}
-	if *cli.Full || *cli.Dry && !*cli.Quiet {
-		fmt.Printf("%s (%s) → %s, %s\n", video, getVideoDuration(video), filepath.Join(*outputDir, prefix), *format)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	if *cli.Dry {
-		if data, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "V:0", "-show_entries", "stream=duration", "-of", "csv=p=0", video).Output(); err != nil || len(data) == 0 {
-			return cli.Result{Err: fmt.Errorf("нет доступного видеопотока")}
-		} else if duration, e := strconv.ParseFloat(strings.TrimSpace(string(data)), 64); e == nil && selection.start >= duration {
+	if *cli.Full || *cli.Dry || job.Live {
+		meta, err := probe(ctx, video)
+		if err != nil && *cli.Dry {
+			return cli.Result{Err: err}
+		}
+		job.meta = meta
+		if meta.duration > 0 && selection.start >= meta.duration {
 			return cli.Result{Err: fmt.Errorf("начало фрагмента за пределами видео")}
 		}
+	}
+	if *cli.Dry {
 		if *count > 0 {
 			_, err := selection.filter(ctx, video)
 			if err != nil {
@@ -114,7 +95,7 @@ func processVideo(video string, number int, selection sampling) cli.Result {
 		return cli.Result{Err: err}
 	}
 	defer os.RemoveAll(tmp)
-	if err := selection.extract(ctx, video, tmp, prefix); err != nil {
+	if err := selection.extract(ctx, video, tmp, prefix, job); err != nil {
 		return cli.Result{Err: err}
 	}
 	frames, err := os.ReadDir(tmp)
@@ -128,6 +109,11 @@ func processVideo(video string, number int, selection sampling) cli.Result {
 			return cli.Result{Err: err}
 		}
 		r.Bytes += info.Size()
+		if strings.HasPrefix(f.Name(), prefix+"sheet-") {
+			job.sheets++
+		} else {
+			job.frameBytes += info.Size()
+		}
 	}
 	// Публикуем без перезаписи. При конфликте убираем только созданные нами ссылки.
 	for i, f := range frames {
@@ -143,7 +129,7 @@ func processVideo(video string, number int, selection sampling) cli.Result {
 			return cli.Result{Err: err}
 		}
 	}
-	r.Count = len(frames)
+	r.Count = len(frames) - job.sheets
 	return r
 }
 func run() error {
@@ -154,19 +140,6 @@ func run() error {
 	selection, err := parseSampling()
 	if err != nil {
 		return err
-	}
-	if (*cli.Full || *cli.Dry) && !*cli.Quiet {
-		mode := "частота " + *frameRate
-		if *scene {
-			mode = "смены сцен"
-		} else if *count > 0 {
-			mode = fmt.Sprintf("%d кадров", *count)
-		}
-		end := *until
-		if end == "" {
-			end = "конец"
-		}
-		fmt.Printf("%s · %s → %s · %s · процессов: %d\n", mode, *from, end, *outputDir, *cli.Workers)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -187,15 +160,17 @@ func run() error {
 	if *outputDir == "" {
 		return fmt.Errorf("пустой путь --out-dir")
 	}
+	if len(files) == 0 {
+		if !*cli.Quiet {
+			fmt.Printf("В папке «%s» нет видео AVI, MP4, MKV, MOV, FLV или WMV.\n", cwd)
+		}
+		return nil
+	}
 	if !*cli.Dry {
 		if err := os.MkdirAll(*outputDir, 0755); err != nil {
 			return err
 		}
 	}
-	unit := "Создано " + strings.ToUpper(*format)
-	if *sheet {
-		unit = "Создано изображений"
-	}
-	return cli.Batch(files, func(video string, i int) cli.Result { return processVideo(video, i, selection) }, unit)
+	return runBatch(files, selection, cwd)
 }
 func main() { cli.Exit(run()) }

@@ -1,13 +1,14 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -22,7 +23,13 @@ func Color(out *os.File, code, value string) string {
 	}
 	return "\033[" + code + "m" + value + "\033[0m"
 }
+
+var ErrReported = errors.New("ошибка обработки")
+
 func Exit(err error) {
+	if err == ErrReported {
+		os.Exit(1)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, Color(os.Stderr, "31", "Ошибка"), err)
 		os.Exit(1)
@@ -64,7 +71,7 @@ func Size(size int64) string {
 	}
 }
 
-func notify(message string) {
+func Notify(message string) {
 	var cmd *exec.Cmd
 	if _, err := exec.LookPath("terminal-notifier"); err == nil {
 		cmd = exec.Command("terminal-notifier", "-title", filepath.Base(os.Args[0]), "-message", message, "-sound", "default")
@@ -142,67 +149,97 @@ type Result struct {
 	Skipped bool
 }
 
-func Batch(files []string, process func(string, int) Result, unit string) error {
-	if len(files) == 0 {
-		if !*Quiet {
-			fmt.Println("Видео не найдены")
-		}
-		return nil
+type progress struct {
+	stage, caption    string
+	fraction, overall float64
+}
+
+// У задания один владелец. Во время обработки интерфейс читает только state.
+type Job struct {
+	Path     string
+	Number   int
+	Live     bool
+	Result   Result
+	Elapsed  time.Duration
+	state    atomic.Pointer[progress]
+	Details  strings.Builder
+	Warnings []string
+}
+
+func (j *Job) Update(stage, caption string, fraction, overall float64) {
+	if j != nil && j.Live {
+		j.state.Store(&progress{stage, caption, min(1., max(0., fraction)), min(.99, max(0., overall))})
 	}
+}
+func (j *Job) Warn(format string, args ...any) {
+	j.Warnings = append(j.Warnings, fmt.Sprintf(format, args...))
+}
+
+// Run сохраняет высоту блока, пока есть задания. Только основной поток
+// выводит результаты, в терминале — после очистки блока, в логе — сразу.
+func (u *Display) Run(paths []string, workers int, process func(*Job) Result, report func(*Job)) time.Duration {
 	start := time.Now()
-	results := make([]Result, len(files))
-	slots := make(chan struct{}, min(*Workers, len(files)))
-	var wg sync.WaitGroup
-	for i, file := range files {
-		slots <- struct{}{}
-		wg.Add(1)
+	workers = min(workers, len(paths))
+	done := make(chan *Job, workers)
+	active := make([]*Job, workers)
+	next := 0
+	launch := func(slot int) {
+		j := &Job{Path: paths[next], Number: next + 1, Live: u.Live}
+		next++
+		active[slot] = j
 		go func() {
-			defer wg.Done()
-			defer func() { <-slots }()
 			t := time.Now()
-			r := process(file, i+1)
-			results[i] = r
-			line := fmt.Sprintf("[%02d/%02d] %s", i+1, len(files), filepath.Base(file))
-			if r.Err != nil {
-				fmt.Fprintf(os.Stderr, "%s  %s  %v\n", line, Color(os.Stderr, "31", "✗"), r.Err)
-			} else if !*Quiet {
-				status := Color(os.Stdout, "32", "✓") + "  " + Size(r.Bytes)
-				if *Dry {
-					status = "проверено"
-				}
-				if r.Skipped {
-					status = "без изменений"
-				}
-				fmt.Printf("%s  %s  %s\n", line, status, time.Since(t).Round(time.Millisecond))
-			}
+			j.Result = process(j)
+			j.Elapsed = time.Since(t)
+			done <- j
 		}()
 	}
-	wg.Wait()
-	failed, count, skipped := 0, 0, 0
-	var size int64
-	for _, r := range results {
-		if r.Err != nil {
-			failed++
+	for slot := range active {
+		launch(slot)
+	}
+	var ordered []*Job
+	if u.Live {
+		ordered = make([]*Job, len(paths))
+	}
+	var refresh <-chan time.Time
+	if u.Live {
+		ticker := time.NewTicker(120 * time.Millisecond)
+		defer ticker.Stop()
+		refresh = ticker.C
+	}
+	failed := 0
+	for finished := 0; finished < len(paths); {
+		if u.Live {
+			u.redraw(active, finished, len(paths), failed, start)
 		}
-		if r.Skipped {
-			skipped++
+		select {
+		case <-refresh:
+			continue
+		case j := <-done:
+			finished++
+			if j.Result.Err != nil {
+				failed++
+			}
+			if u.Live {
+				ordered[j.Number-1] = j
+			} else {
+				report(j)
+			}
+			for slot, current := range active {
+				if current == j {
+					active[slot] = nil
+					if next < len(paths) {
+						launch(slot)
+					}
+					break
+				}
+			}
 		}
-		count += r.Count
-		size += r.Bytes
 	}
-	message := fmt.Sprintf("Обработано видео: %d, без изменений: %d, ошибок: %d. %s: %d (%s)", len(files)-failed-skipped, skipped, failed, unit, count, Size(size))
-	if *Dry {
-		message = fmt.Sprintf("Проверено видео: %d, ошибок: %d. Файлы не записаны", len(files), failed)
+	elapsed := time.Since(start)
+	u.clear()
+	for _, j := range ordered {
+		report(j)
 	}
-	message += fmt.Sprintf(" · %s", time.Since(start).Round(time.Millisecond))
-	if !*Quiet {
-		fmt.Println(message)
-	}
-	if !*Dry {
-		notify(message)
-	}
-	if failed > 0 {
-		return fmt.Errorf("ошибок обработки: %d", failed)
-	}
-	return nil
+	return elapsed
 }

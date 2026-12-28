@@ -138,8 +138,8 @@ type mergePlan struct {
 	changed                   bool
 }
 
-func prepare(video string, entries []os.DirEntry) (*mergePlan, error) {
-	if !waitForFile(video, *cli.Quiet) {
+func prepare(video string, entries []os.DirEntry, job *cli.Job) (*mergePlan, error) {
+	if !waitForFile(video, job) {
 		return nil, fmt.Errorf("видео недоступно")
 	}
 	before, err := identify(video)
@@ -190,6 +190,7 @@ func prepare(video string, entries []os.DirEntry) (*mergePlan, error) {
 			}
 			keep = append(keep, id)
 			if target[lang] && strings.HasPrefix(t.Properties.Codec, "S_TEXT/") {
+				job.Update("сравнение", "", 0, 0)
 				key, err := fingerprint(video, "0:"+id)
 				if err != nil {
 					return nil, err
@@ -226,9 +227,10 @@ func prepare(video string, entries []os.DirEntry) (*mergePlan, error) {
 	}
 	var add []external
 	for i, sub := range inputs {
-		if !waitForFile(sub.path, *cli.Quiet) {
+		if !waitForFile(sub.path, job) {
 			return nil, fmt.Errorf("нет %s", sub.path)
 		}
+		job.Update("субтитры", "", 0, 0)
 		key, err := fingerprint(sub.path, "0:s:0")
 		if err != nil {
 			return nil, err
@@ -269,7 +271,7 @@ func prepare(video string, entries []os.DirEntry) (*mergePlan, error) {
 		p.args = append(p.args, "--language", "0:"+s.lang, "--track-name", "0:"+s.name, "--default-track-flag", "0:"+yes(p.primary == p.newStart+i), s.path)
 	}
 	if len(inputs) > 0 {
-		if err := p.fonts(before, inputs); err != nil {
+		if err := p.fonts(before, inputs, job); err != nil {
 			return nil, err
 		}
 	}

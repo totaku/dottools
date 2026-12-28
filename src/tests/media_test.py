@@ -119,16 +119,26 @@ def video_tests():
     Path("img").mkdir()
     Path("img/old.jpg").write_bytes(b"old")
     out = run("shot", "--full", "--rate", "1")
-    assert "Создано JPEG: 4 " in out
+    assert "4 кадра" in out and "160×120" in out and "MPEG4" in out
+    assert "Средний кадр" in out and "Итоги" in out and "00:04" in out
+    assert "\x1b" not in out and out.count("1.mp4") == 1
+    assert run("shot", "--quiet", "--full", "--out-dir", "silent") == ""
+    preview = run("shot", "--dry-run", "--out-dir", "preview")
+    assert "Файлы не записаны" in preview and not Path("preview").exists()
     images = list(Path("img").glob("img-*.jpg"))
     assert len(images) == len({p.read_bytes() for p in images}) == 4
     run("shot", fails=True)
     Path("2.MKV").write_bytes(Path("1.mp4").read_bytes())
-    run("shot", "--parallel", "--rate", "1/2", "--outdir", "frames")
+    out = run("shot", "--parallel", "--rate", "1/2", "--outdir", "frames")
+    assert out.count("2 кадра") == 2 and "2 из 2" in out and "Средний кадр" not in out
     assert len(list(Path("frames").glob("*.jpg"))) == 4
     Path("2.MKV").write_bytes(b"broken")
     run("shot", "-rate", "20", "-outdir", "fast", fails=True)
     assert len(list(Path("fast").iterdir())) == 40
+    quiet = subprocess.run(["shot", "--quiet", "--parallel", "--out-dir", "qerrors"],
+                           text=True, capture_output=True, timeout=30)
+    assert quiet.returncode == 1 and not quiet.stdout
+    assert "2.MKV" in quiet.stderr and "1.mp4" not in quiet.stderr
     Path("2.MKV").unlink()
     for flag, value in [("--rate", "1/0"), ("--quality", "32"), ("--rate", "NaN")]:
         run("shot", flag, value, fails=True)
@@ -145,7 +155,8 @@ def advanced_tests():
             "--width", "80", "--out-dir", "cut")
     run(*args, "--dry-run")
     assert not (root / "cut").exists()
-    run(*args)
+    out = run(*args)
+    assert "3 кадра" in out and "листов: 1" in out
     assert len(list((root / "cut").glob("*.png"))) == 3
     first = root / "cut/img-e01-001-00-00-01.000.png"
     assert int.from_bytes(first.read_bytes()[16:20], "big") == 80
