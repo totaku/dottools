@@ -5,15 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"tools.local/src/internal/cli"
+	"tools.local/src/internal/media"
 )
-
-var fontOverride = regexp.MustCompile(`\\fn([^\\}]+)`)
-
-func family(s string) string { return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(s), "@")) }
 
 func requiredFonts(subs []external) (map[string]bool, error) {
 	names := map[string]bool{}
@@ -25,22 +21,9 @@ func requiredFonts(subs []external) (map[string]bool, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, line := range strings.Split(string(data), "\n") {
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "Style:") {
-				fields := strings.SplitN(line, ",", 3)
-				if len(fields) > 1 {
-					names[family(fields[1])] = true
-				}
-			}
-			if strings.HasPrefix(line, "Dialogue:") {
-				for _, match := range fontOverride.FindAllStringSubmatch(line, -1) {
-					names[family(match[1])] = true
-				}
-			}
-		}
+		media.CollectFonts(data, names)
 	}
-	delete(names, "")
+
 	return names, nil
 }
 
@@ -76,7 +59,7 @@ func (p *mergePlan) fonts(before *mkvmergeInfo, subs []external, job *cli.Job) e
 				job.Warn("не удалось проверить шрифт %s: %v", file, err)
 			}
 			for _, f := range strings.Split(string(data), ",") {
-				name := family(f)
+				name := media.Family(f)
 				if needed[name] {
 					used = true
 					found[name] = true

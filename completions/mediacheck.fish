@@ -1,0 +1,13 @@
+complete -c mediacheck -f
+complete -c mediacheck -s d -l dir -r -a '(__fish_complete_directories)' -d 'Рабочая папка'
+complete -c mediacheck -l episodes -x -d 'Ожидаемое число серий'
+complete -c mediacheck -l audio-lang -x -a 'jpn rus eng' -d 'Язык аудио'
+complete -c mediacheck -l sub-lang -x -a 'rus eng jpn' -d 'Язык субтитров'
+complete -c mediacheck -l deep -d 'Декодировать видео и аудио'
+complete -c mediacheck -l dry-run -d 'Показать список файлов'
+complete -c mediacheck -l parallel -d 'Проверять файлы параллельно'
+complete -c mediacheck -l workers -x -d 'Число параллельных проверок'
+complete -c mediacheck -l full -d 'Показать данные каждого файла'
+complete -c mediacheck -l quiet -d 'Отключить отчёт'
+complete -c mediacheck -l version -d 'Версия и дата сборки'
+complete -c mediacheck -s h -l help -d 'Показать справку'
