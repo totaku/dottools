@@ -10,7 +10,7 @@
 
 **`conv` без параметров заменяет исходные MKV.** Чтобы сохранить оригиналы, используйте `conv --keep`.
 
-Для запуска по имени добавьте `~/.tools` в `PATH`. В fish достаточно один раз выполнить `fish_add_path ~/.tools`. Для подсказок по Tab выполните `make -C ~/.tools completions`.
+Для запуска по имени добавьте `~/.tools` в `PATH`. В fish достаточно один раз выполнить `fish_add_path ~/.tools`. Для подсказок по Tab выполните `make -C ~/.tools/src completions`.
 
 Общие параметры — `-d` или `--dir`, `--out-dir`, `--dry-run`, `--version` и `--help` (`-h`).
 

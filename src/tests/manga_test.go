@@ -1,4 +1,4 @@
-// Запуск из корня: sh tests/run.sh
+// Запуск из корня: make -C src test
 package main
 
 import (

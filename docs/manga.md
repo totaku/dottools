@@ -127,9 +127,8 @@ manga --help
 
 ## Сборка из исходников
 
-Для сборки нужны Go и Xcode Command Line Tools. [Обработка изображений](../src/manga/manga_image.go) использует системные ImageIO и Core Graphics через cgo. Сборку [программы](../src/manga/manga.go) запускайте из корня проекта. [Тесты manga](../tests/manga_test.go) входят в [общую проверку](development.md).
+Для сборки нужны Go и Xcode Command Line Tools. [Обработка изображений](../src/manga/manga_image.go) использует системные ImageIO и Core Graphics через cgo. Сборку [программы](../src/manga/manga.go) запускайте из `~/.tools/src`. [Тесты manga](../src/tests/manga_test.go) входят в [общую проверку](development.md).
 
 ```fish
-cd ~/.tools
-make build
+make -C ~/.tools/src build
 ```
