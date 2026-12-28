@@ -9,3 +9,5 @@ complete -c manga -l split -d 'Делить горизонтальные стр�
 complete -c manga -l crop -d 'Обрезать белые поля'
 complete -c manga -l dedupe -d 'Оставлять только первое вхождение одинаковых файлов'
 complete -c manga -l dry-run -d 'Проверить состав и размер тома без записи CBZ'
+complete -c manga -l full -d 'Показать главы и статистику каждого тома после сборки'
+complete -c manga -l quiet -d 'Выводить только ошибки'

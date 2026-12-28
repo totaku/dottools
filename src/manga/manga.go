@@ -18,7 +18,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 	"tools.local/src/internal/cli"
 )
 
@@ -35,6 +34,8 @@ const usage = `manga [параметры] [имя тома]
   --split      Делить горизонтальные страницы пополам, правая половина первая
   --crop       Обрезать белые поля
   --dedupe     Оставлять только первое вхождение одинаковых файлов
+  --full       Показать главы и статистику каждого тома после сборки
+  --quiet      Выводить только ошибки
   --dry-run    Проверить состав и размер тома без записи CBZ
 
 Один аргумент без / задаёт имя тома. Пути с /, а также . и .. задают папку.
@@ -45,6 +46,19 @@ const usage = `manga [параметры] [имя тома]
 Картинки из корня получают номера 000_0001, 000_0002 и т. д. внутри тома.
 Заменяются только тома с меткой manga. При ошибке старый том сохраняется.`
 
+type options struct {
+	job                                *cli.Job
+	full, quiet                        bool
+	output                             string
+	optimize, split, crop, dedupe, dry bool
+}
+
+func (opt options) detail(format string, args ...any) {
+	if opt.job != nil && !opt.quiet && (opt.full || opt.dry) {
+		fmt.Fprintf(&opt.job.Details, format, args...)
+	}
+}
+
 func main() {
 	cli.Exit(run(os.Args[1:]))
 }
@@ -54,6 +68,8 @@ func run(args []string) error {
 	flags.SetOutput(io.Discard)
 	flags.Usage = func() { fmt.Println(usage) }
 	var opt options
+	flags.BoolVar(&opt.full, "full", false, "")
+	flags.BoolVar(&opt.quiet, "quiet", false, "")
 	version := flags.Bool("version", false, "")
 	output := flags.String("out-dir", "", "")
 	excluded := make(map[string]bool)
@@ -177,7 +193,7 @@ func run(args []string) error {
 	if !filepath.IsAbs(name) {
 		out = filepath.Join(opt.output, name)
 	}
-	return opt.merge(dir, out)
+	return opt.assemble(dir, []string{dir}, []string{out})
 }
 
 // Bare numbers usually name chapters, so only accept them with --series.
@@ -213,7 +229,9 @@ func (opt options) mergeSeries(dir, title string, explicit bool, excluded map[st
 		}
 		number = volumeNumber(number)
 		if excluded[number] {
-			fmt.Printf("Пропускаю «%s» по --exclude\n", folder)
+			if !opt.quiet {
+				fmt.Printf("Пропускаю «%s» по --exclude\n", cli.Clean(folder))
+			}
 			seen[number] = folder
 			continue
 		}
@@ -230,7 +248,9 @@ func (opt options) mergeSeries(dir, title string, explicit bool, excluded map[st
 	}
 	if len(jobs) == 0 {
 		if len(excluded) > 0 {
-			fmt.Println("Все тома исключены.")
+			if !opt.quiet {
+				fmt.Println("Все тома исключены.")
+			}
 			return true, nil
 		}
 		if explicit {
@@ -245,25 +265,82 @@ func (opt options) mergeSeries(dir, title string, explicit bool, excluded map[st
 		title = title[:len(title)-4]
 	}
 	sort.Slice(jobs, func(i, j int) bool { return naturalLess(jobs[i].number, jobs[j].number) })
-	fmt.Printf("Серия «%s» · Томов: %d\nВ сборку войдут только папки томов.\n", title, len(jobs))
-	var failed []string
-	for idx, j := range jobs {
-		out := filepath.Join(opt.output, fmt.Sprintf("%s — Том %s.cbz", title, j.number))
-		fmt.Printf("\n[%02d/%02d] %s → %s\n", idx+1, len(jobs), j.folder, filepath.Base(out))
-		if err := opt.merge(filepath.Join(dir, j.folder), out); err != nil {
-			fmt.Fprintf(os.Stderr, "Ошибка в папке «%s»: %v\n", j.folder, err)
-			failed = append(failed, j.folder)
-		}
+	var inputs, outputs []string
+	for _, j := range jobs {
+		inputs = append(inputs, filepath.Join(dir, j.folder))
+		outputs = append(outputs, filepath.Join(opt.output, fmt.Sprintf("%s — Том %s.cbz", title, j.number)))
 	}
-	if len(failed) > 0 {
-		return true, fmt.Errorf("успешно %d из %d, проверьте папки: %s", len(jobs)-len(failed), len(jobs), strings.Join(failed, ", "))
-	}
+	return true, opt.assemble(dir, inputs, outputs)
+}
+
+func (opt options) assemble(dir string, inputs, outputs []string) error {
+	ui := cli.NewDisplay(opt.full, opt.quiet)
+	title := "Сборка CBZ"
 	if opt.dry {
-		fmt.Printf("\nПроверено томов: %d\n", len(jobs))
-	} else {
-		fmt.Printf("\nСобрано томов: %d\n", len(jobs))
+		title = "Проверка без записи"
 	}
-	return true, nil
+	source, _ := filepath.Abs(dir)
+	dest, _ := filepath.Abs(filepath.Dir(outputs[0]))
+	ui.Header("manga", title, source, dest, "Томов", len(outputs))
+	if !opt.quiet {
+		if len(outputs) == 1 {
+			ui.Field("Файл", filepath.Base(outputs[0]))
+		}
+		var features []string
+		if opt.optimize {
+			features = append(features, "InkPad 4 · 1404×1872")
+		}
+		if opt.split {
+			features = append(features, "развороты")
+		}
+		if opt.crop {
+			features = append(features, "обрезка")
+		}
+		if opt.dedupe {
+			features = append(features, "без повторов")
+		}
+		if len(features) > 0 {
+			ui.Field("Обработка", strings.Join(features, " · "))
+		}
+		ui.Rule()
+		fmt.Println()
+	}
+	var totals cli.Totals
+	elapsed := ui.Run(outputs, 1, func(j *cli.Job) cli.Result {
+		config := opt
+		config.job = j
+		j.Update("поиск глав", "", 0, 0)
+		if err := config.merge(inputs[j.Number-1], j.Path); err != nil {
+			return cli.Result{Err: err}
+		}
+		return j.Result
+	}, func(j *cli.Job) {
+		totals.Add(j.Result)
+		ui.Report(j, opt.full || opt.dry)
+	})
+	label := "Собрано томов"
+	if opt.dry {
+		label = "Проверено томов"
+	}
+	ui.Summary(totals, label, "Страниц", opt.dry, elapsed)
+	if totals.Failed > 0 {
+		return cli.ErrReported
+	}
+	return nil
+}
+
+func (v *volume) progress(ch, page, total int) {
+	if v.job == nil || !v.job.Live || total == 0 {
+		return
+	}
+	fraction := float64(page) / float64(total)
+	completed := float64(v.covers+ch-1) + fraction
+	caption := fmt.Sprintf("гл. %d · %d/%d", ch, page, total)
+	if ch == 0 {
+		completed = float64(page)
+		caption = fmt.Sprintf("изобр. %d/%d", page, total)
+	}
+	v.job.Update(caption, caption, fraction, completed/float64(v.covers+v.chapters))
 }
 
 func isImage(name string) bool {
@@ -331,7 +408,7 @@ func (c *byteCounter) Write(p []byte) (int, error) { *c += byteCounter(len(p)); 
 
 func (opt options) merge(dir, out string) error {
 	v := volume{options: opt, seen: make(map[[32]byte]string)}
-	start := time.Now()
+
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -392,9 +469,7 @@ func (opt options) merge(dir, out string) error {
 	var tmp *os.File
 	var size byteCounter
 	var dst io.Writer = &size
-	if opt.dry {
-		fmt.Println("Предпросмотр · файл не будет записан")
-	} else {
+	if !opt.dry {
 		if err := os.MkdirAll(filepath.Dir(out), 0755); err != nil {
 			return err
 		}
@@ -409,12 +484,10 @@ func (opt options) merge(dir, out string) error {
 	if err := z.SetComment(marker); err != nil {
 		return err
 	}
-	fmt.Printf("📖 %s\n\n", filepath.Base(out))
-	if opt.optimize {
-		fmt.Println("  PocketBook InkPad 4 · до 1404 × 1872 · оттенки серого")
-	}
+	v.covers, v.chapters = len(covers), len(chapters)
 	coverNum := 0
 	for i, name := range covers {
+		v.progress(0, i, len(covers))
 		f, err := os.Open(filepath.Join(dir, name))
 		if err != nil {
 			return err
@@ -432,9 +505,10 @@ func (opt options) merge(dir, out string) error {
 		if i == 0 {
 			label = "Обложка"
 		}
-		fmt.Printf("  %-10s %s\n", label, name)
+		opt.detail("  %-10s %s\n", label, name)
 	}
 	for i, name := range chapters {
+		v.job.Update(fmt.Sprintf("открываю главу %d", i+1), "", 0, float64(len(covers)+i)/float64(len(covers)+len(chapters)))
 		before := v.total
 		n, err := v.addChapter(z, filepath.Join(dir, name), i+1, folders[name])
 		if err != nil {
@@ -444,30 +518,33 @@ func (opt options) merge(dir, out string) error {
 			return fmt.Errorf("%s: нет страниц", name)
 		}
 		n = v.total - before
-		fmt.Printf("  Глава %02d   %-30s %d стр.\n", i+1, name, n)
+		opt.detail("  Глава %02d   %-30s %d стр.\n", i+1, name, n)
 	}
 	if err := z.Close(); err != nil {
 		return err
 	}
-	summary := fmt.Sprintf("Глав: %d · Страниц: %d · %.2f МБ · %.2f с", len(chapters), v.total, float64(size)/1e6, time.Since(start).Seconds())
+	opt.detail("Глав: %d · Страниц: %d\n", len(chapters), v.total)
+	if opt.job != nil {
+		opt.job.Result = cli.Result{Count: v.total, Bytes: int64(size)}
+		opt.job.Update("завершение", "", 0, .99)
+	}
 	if opt.split || opt.crop || opt.dedupe || opt.optimize {
-		fmt.Printf("\n  Исходные картинки: %.2f МБ", float64(v.input)/1e6)
+		opt.detail("\n  Исходные картинки: %.2f МБ", float64(v.input)/1e6)
 		if v.input > 0 {
-			fmt.Printf(" · Изменение размера: %+.1f%%", 100*(float64(size)/float64(v.input)-1))
+			opt.detail(" · Изменение размера: %+.1f%%", 100*(float64(size)/float64(v.input)-1))
 		}
-		fmt.Println()
+		opt.detail("\n")
 		if opt.split {
-			fmt.Printf("  Разделено разворотов: %d\n", v.spreads)
+			opt.detail("  Разделено разворотов: %d\n", v.spreads)
 		}
 		if opt.crop {
-			fmt.Printf("  Обрезано страниц: %d\n", v.cropped)
+			opt.detail("  Обрезано страниц: %d\n", v.cropped)
 		}
 		if opt.dedupe {
-			fmt.Printf("  Пропущено повторов: %d\n", v.duplicates)
+			opt.detail("  Пропущено повторов: %d\n", v.duplicates)
 		}
 	}
 	if opt.dry {
-		fmt.Printf("\n  %s\n", summary)
 		return nil
 	}
 	if err := tmp.Close(); err != nil {
@@ -486,7 +563,7 @@ func (opt options) merge(dir, out string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("\n%s %s\n  %s\n", cli.Color(os.Stdout, "32", "✓"), out, summary)
+
 	return nil
 }
 
@@ -517,7 +594,7 @@ func (v *volume) addPage(z *zip.Writer, ch int, num *int, name string, src io.Re
 		key := sha256.Sum256(data)
 		at := fmt.Sprintf("%03d/%s", ch, name)
 		if first, ok := v.seen[key]; ok {
-			fmt.Printf("  Повтор %s совпадает с %s\n", at, first)
+			v.detail("  Повтор %s совпадает с %s\n", at, first)
 			v.duplicates++
 			return nil
 		}
@@ -562,7 +639,8 @@ func (v *volume) addChapter(z *zip.Writer, filename string, num int, pages []pag
 	}
 	sort.SliceStable(pages, func(i, j int) bool { return naturalLess(path.Base(pages[i].name), path.Base(pages[j].name)) })
 	seq := 0
-	for _, p := range pages {
+	for i, p := range pages {
+		v.progress(num, i, len(pages))
 		src, err := p.open()
 		if err != nil {
 			return 0, err

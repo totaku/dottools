@@ -59,12 +59,8 @@ import (
 	"math"
 )
 
-type options struct {
-	output                             string
-	optimize, split, crop, dedupe, dry bool
-}
-
 type volume struct {
+	covers, chapters int
 	options
 	seen                                map[[32]byte]string
 	total, duplicates, spreads, cropped int
